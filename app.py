@@ -15,6 +15,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from psh_engine import (
     DEFAULT_EXCEL_PATH,
@@ -252,6 +253,152 @@ def _build_executive_table(matched: pd.DataFrame) -> pd.DataFrame:
             "LCOE (₹/kWh)": ordered["lcoe_total_inr_per_kwh"].round(2),
         }
     )
+
+
+
+LCOE_TREE_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; padding: 0; background: transparent; color: #1E293B; }
+  .wrap { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 10px; padding: 14px 16px; }
+  svg { width: 100%; height: auto; display: block; max-width: 780px; margin: 0 auto; }
+  .node { cursor: pointer; }
+  .node rect { fill: #F1F5F9; stroke: #64748B; stroke-width: 1.1; transition: all 0.15s ease; }
+  .node.focal rect { fill: #E0F2FE; stroke: #0F4C75; stroke-width: 1.6; }
+  .node.active rect { fill: #DBEAFE; stroke: #0F4C75; stroke-width: 2.2; }
+  .edge { fill: none; stroke: #334155; stroke-width: 1.3; stroke-dasharray: 2 3; marker-end: url(#arrow); }
+  .detail {
+    margin-top: 12px; background: #F8FAFC; border: 1px solid #E2E8F0;
+    border-left: 4px solid #0F4C75; border-radius: 8px; padding: 10px 14px;
+  }
+  .d-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .d-title { font-size: 14px; font-weight: 700; color: #0F4C75; }
+  .d-stage { font-size: 12px; color: #64748B; font-weight: 600; }
+  .d-text { font-size: 13px; line-height: 1.45; color: #334155; margin: 0; }
+  .hint { font-size: 11.5px; color: #64748B; text-align: center; margin: 4px 0 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <svg viewBox="0 0 700 310" role="img" aria-label="LCOE Calculation Flow">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 1 1 L 8 5 L 1 9" fill="none" stroke="#334155" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+    <text x="86" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">1. INPUTS</text>
+    <text x="262" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">2. SIZING &amp; CAPEX</text>
+    <text x="444" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">3. COST PER kWh</text>
+    <text x="620" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">4. OUTPUT</text>
+
+    <path class="edge" d="M 160 72 L 186 72"/>
+    <path class="edge" d="M 160 164 L 186 164"/>
+    <path class="edge" d="M 160 256 L 186 256"/>
+    <path class="edge" d="M 160 86 L 172 86 L 172 150 L 186 150"/>
+    <path class="edge" d="M 160 178 L 172 178 L 172 242 L 186 242"/>
+
+    <path class="edge" d="M 338 72 L 366 72"/>
+    <path class="edge" d="M 338 164 L 366 164"/>
+    <path class="edge" d="M 338 256 L 366 256"/>
+    <path class="edge" d="M 338 86 L 352 86 L 352 242 L 366 242"/>
+    <path class="edge" d="M 338 150 L 352 150 L 352 86 L 366 86"/>
+
+    <path class="edge" d="M 522 72 L 538 72 L 538 140 L 552 140"/>
+    <path class="edge" d="M 522 164 L 552 164"/>
+    <path class="edge" d="M 522 256 L 538 256 L 538 188 L 552 188"/>
+
+    <g class="node" data-id="site">
+      <rect x="12" y="38" width="148" height="68" rx="18"/>
+      <text x="86" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Site &amp; Cycle</text>
+      <text x="86" y="84" text-anchor="middle" font-size="11.5" fill="#475569">Head, volume, distance</text>
+    </g>
+    <g class="node" data-id="catalog">
+      <rect x="12" y="130" width="148" height="68" rx="18"/>
+      <text x="86" y="156" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Machine Catalog</text>
+      <text x="86" y="176" text-anchor="middle" font-size="11.5" fill="#475569">35 pump–turbine pairs</text>
+    </g>
+    <g class="node" data-id="finance">
+      <rect x="12" y="222" width="148" height="68" rx="18"/>
+      <text x="86" y="248" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Cost &amp; Finance</text>
+      <text x="86" y="268" text-anchor="middle" font-size="11.5" fill="#475569">Tariff, rates, life</text>
+    </g>
+
+    <g class="node" data-id="hydraulics">
+      <rect x="188" y="38" width="150" height="68" rx="18"/>
+      <text x="263" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Hydraulics &amp; Power</text>
+      <text x="263" y="84" text-anchor="middle" font-size="11.5" fill="#475569">Flow, kW, kWh/yr</text>
+    </g>
+    <g class="node" data-id="penstock">
+      <rect x="188" y="130" width="150" height="68" rx="18"/>
+      <text x="263" y="156" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Penstock &amp; CapEx</text>
+      <text x="263" y="176" text-anchor="middle" font-size="11.5" fill="#475569">Pipe, machines, BoP</text>
+    </g>
+    <g class="node" data-id="gate">
+      <rect x="188" y="222" width="150" height="68" rx="18"/>
+      <text x="263" y="248" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Selection Gate</text>
+      <text x="263" y="268" text-anchor="middle" font-size="11.5" fill="#475569">Head &amp; power limits</text>
+    </g>
+
+    <g class="node" data-id="cap_om">
+      <rect x="368" y="38" width="154" height="68" rx="18"/>
+      <text x="445" y="64" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Capital &amp; Fixed O&amp;M</text>
+      <text x="445" y="84" text-anchor="middle" font-size="11.5" fill="#475569">CapEx-driven ₹/kWh</text>
+    </g>
+    <g class="node" data-id="rep_vom">
+      <rect x="368" y="130" width="154" height="68" rx="18"/>
+      <text x="445" y="156" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Replacement &amp; Var.</text>
+      <text x="445" y="176" text-anchor="middle" font-size="11.5" fill="#475569">Lifecycle O&amp;M ₹/kWh</text>
+    </g>
+    <g class="node" data-id="charging">
+      <rect x="368" y="222" width="154" height="68" rx="18"/>
+      <text x="445" y="248" text-anchor="middle" font-size="13" font-weight="600" fill="#0F172A">Charging Power</text>
+      <text x="445" y="268" text-anchor="middle" font-size="11.5" fill="#475569">Tariff / efficiency</text>
+    </g>
+
+    <g class="node focal active" data-id="lcoe">
+      <rect x="554" y="120" width="134" height="88" rx="22"/>
+      <text x="621" y="156" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0F4C75">LCOE &amp; Rank</text>
+      <text x="621" y="178" text-anchor="middle" font-size="12" fill="#334155">₹/kWh delivered</text>
+    </g>
+  </svg>
+  <p class="hint">Click any stage above to inspect its parameters (exact mathematical equations are shown below).</p>
+  <div class="detail">
+    <div class="d-head">
+      <div class="d-title" id="dt">Levelized Cost of Energy (LCOE) &amp; Rank</div>
+      <div class="d-stage" id="ds">Stage 4 — Final Output</div>
+    </div>
+    <p class="d-text" id="dd">Sums all 5 unit cost components (Capital Recovery, Fixed O&amp;M, Machine Replacement, Variable O&amp;M, and Charging Electricity) in ₹/kWh delivered, then ranks all technically matching combinations lowest-to-highest.</p>
+  </div>
+</div>
+<script>
+const INFO = {
+  lcoe: ["Levelized Cost of Energy (LCOE) & Rank", "Stage 4 — Final Output", "Sums all 5 unit cost components (Capital Recovery, Fixed O&M, Machine Replacement, Variable O&M, and Charging Electricity) in ₹/kWh delivered, then ranks all technically matching combinations lowest-to-highest."],
+  site: ["Site Geometry & Operating Cycle Inputs", "Stage 1 — Inputs", "Gross head (m), Usable quarry pair volume (m³), Horizontal distance between quarry pits (m), Discharge duration (h), Charge duration (h), Annual full cycles, Plant availability factor, and Gravitational acceleration (9.81 m/s²)."],
+  catalog: ["Machine Catalog (35 Pump–Turbine Combinations)", "Stage 1 — Inputs", "Number of machines (1 reversible/PAT or 2 separate), Pump & turbine head ranges (m), Turbine & pump power ranges (kW), Hydraulic efficiencies, Unit equipment costs (₹/kW), and Machine design life (yr)."],
+  finance: ["Cost, Efficiency & Financial Assumptions", "Stage 1 — Inputs", "Charging electricity price (₹/kWh), Discount rate, Project analysis life (yr), Number of new reservoirs, Motor/generator/electrical efficiencies, Hydraulic head loss, Non-penstock Balance of Plant factor, Mild Steel penstock rate (₹/kg), Reservoir rate (₹/m³), Indirect costs, Contingency, Fixed & variable O&M, and Replacement toggle."],
+  hydraulics: ["Hydraulics, Power & Annual Electricity Delivered", "Stage 2 — Sizing & CapEx", "Generating net head (m), Pumping total head (m), Water flow while generating (m³/s), Round-trip efficiency (RTE), Calculated generating power (kW), Pump motor power needed (kW), and Electricity delivered per year (kWh/yr)."],
+  penstock: ["Mild Steel Penstock Sizing & Total Capital Expenditure", "Stage 2 — Sizing & CapEx", "Penstock slope length (m), Length-to-Head ratio, Internal diameter at 3.0 m/s flow velocity (m), Barlow wall thickness with 2 mm corrosion allowance, Penstock installed cost (₹), Machine equipment cost (₹), Reservoir construction cost (₹), and Total capital expenditure (₹)."],
+  gate: ["Technical Selection Gate", "Stage 2 — Sizing & CapEx", "Checks head overlap, turbine generating power range, and pump motor power range. Only combinations passing all three checks receive a Rank."],
+  cap_om: ["Capital Recovery & Fixed O&M Components", "Stage 3 — Cost per kWh", "Annualized capital charge (CapEx × CRF) and annual fixed operation & maintenance (CapEx × Fixed O&M rate), each divided by annual electricity delivered (kWh/yr)."],
+  rep_vom: ["Machine Replacement & Variable O&M Components", "Stage 3 — Cost per kWh", "Present value of periodic machine replacements whenever machine life is shorter than project life (up to 3 cycles, if enabled), plus direct Variable O&M (₹/kWh)."],
+  charging: ["Charging Electricity Cost Component", "Stage 3 — Cost per kWh", "Annual charging electricity cost divided by annual electricity delivered, which simplifies directly to Charging Electricity Price ÷ Round-Trip Efficiency."]
+};
+document.querySelectorAll('.node').forEach(n => {
+  n.addEventListener('click', () => {
+    document.querySelectorAll('.node').forEach(x => x.classList.remove('active'));
+    n.classList.add('active');
+    const [t, s, d] = INFO[n.dataset.id];
+    document.getElementById('dt').textContent = t;
+    document.getElementById('ds').textContent = s;
+    document.getElementById('dd').textContent = d;
+  });
+});
+</script>
+</body>
+</html>"""
 
 
 def main() -> None:
@@ -1049,6 +1196,38 @@ def main() -> None:
 
     # ── TAB 5: Methodology & Sources ──────────────────────────────────────────
     with tab_sources:
+        st.subheader("LCOE Calculation Flow (Interactive Overview)")
+        components.html(LCOE_TREE_HTML, height=495, scrolling=False)
+
+        st.subheader("Governing Equations (Stage by Stage)")
+        with st.expander("Stage 1 — Capital Recovery Factor (CRF)", expanded=True):
+            st.latex(r"\text{CRF} = \frac{r\,(1+r)^n}{(1+r)^n - 1}")
+            st.caption("Where $r$ = discount rate (cost of capital) and $n$ = project analysis life in years. If $r = 0$, $\text{CRF} = 1/n$.")
+
+        with st.expander("Stage 2A — Hydraulics, Power & Annual Electricity Delivered", expanded=False):
+            st.latex(r"H_{\text{net}} = H_{\text{gross}}(1 - h_L) \qquad H_{\text{pump}} = H_{\text{gross}}(1 + h_L)")
+            st.latex(r"Q = \frac{V_{\text{usable}}}{t_d \times 3600} \qquad \eta_{\text{RT}} = \eta_p \cdot \eta_t \cdot \eta_m \cdot \eta_g \cdot \eta_e^2 \cdot \frac{1 - h_L}{1 + h_L}")
+            st.latex(r"P_{\text{gen}} = g \cdot Q \cdot H_{\text{net}} \cdot \eta_t \cdot \eta_g \cdot \eta_e \qquad P_{\text{pump}} = \frac{P_{\text{gen}} \cdot t_d}{\eta_{\text{RT}} \cdot t_c}")
+            st.latex(r"E_{\text{annual}} = P_{\text{gen}} \cdot t_d \cdot N_{\text{cycles}} \cdot A")
+
+        with st.expander("Stage 2B — Mild Steel Penstock Sizing & Total Capital Expenditure", expanded=False):
+            st.latex(r"L_s = \sqrt{D_h^2 + H_{\text{gross}}^2} \qquad \frac{L}{H} = \frac{L_s}{H_{\text{gross}}} \qquad d = \sqrt{\frac{4 \cdot V_{\text{usable}} / (\min(t_d, t_c) \cdot 3600)}{\pi \cdot 3.0}}")
+            st.latex(r"t_w = \max\!\left(0.004,\; \frac{1000 \cdot g \cdot (1.25 \cdot H_{\text{pump}}) \cdot d}{2 \cdot 140 \times 10^6} + 0.002\right)")
+            st.latex(r"C_{\text{pen}} = \pi \cdot d \cdot t_w \cdot L_s \cdot 7850 \cdot R_{\text{steel}}")
+            st.latex(r"C_{\text{mach}} = \begin{cases} \max(P_{\text{gen}}, P_{\text{pump}}) \cdot c_t & (\text{1 reversible / PAT unit}) \\ P_{\text{gen}} \cdot c_t + P_{\text{pump}} \cdot c_p & (\text{2 separate units}) \end{cases}")
+            st.latex(r"\text{CapEx} = \bigl(C_{\text{mach}}(1 + f_{\text{BoP}}) + C_{\text{pen}} + C_{\text{res}}\bigr)(1 + f_{\text{ind}})(1 + f_{\text{cont}})")
+
+        with st.expander("Stage 2C — Technical Selection Gate", expanded=False):
+            st.latex(r"\max(H_{p,\min}, H_{t,\min}) \le H_{\text{gross}} \le \min(H_{p,\max}, H_{t,\max})")
+            st.latex(r"P_{t,\min} \le P_{\text{gen}} \le P_{t,\max} \qquad P_{p,\min} \le P_{\text{pump}} \le P_{p,\max}")
+            st.caption("A combination receives a Rank only when Head Match, Turbine Power Match, and Pump Power Match are all satisfied.")
+
+        with st.expander("Stages 3 & 4 — Annualized Costs, LCOE Breakdown & Rank", expanded=True):
+            st.latex(r"\text{LCOE}_{\text{cap}} = \frac{\text{CapEx} \cdot \text{CRF}}{E_{\text{annual}}} \qquad \text{LCOE}_{\text{FOM}} = \frac{\text{CapEx} \cdot f_{\text{FOM}}}{E_{\text{annual}}}")
+            st.latex(r"\text{LCOE}_{\text{rep}} = \frac{C_{\text{mach}} \cdot \sum_{k=1}^{3} \mathbb{1}(k \cdot L_m < n)(1+r)^{-k L_m} \cdot \text{CRF}}{E_{\text{annual}}}")
+            st.latex(r"\text{LCOE}_{\text{VOM}} = c_{\text{VOM}} \qquad \text{LCOE}_{\text{chg}} = \frac{(E_{\text{annual}} / \eta_{\text{RT}}) \cdot p_{\text{chg}}}{E_{\text{annual}}} = \frac{p_{\text{chg}}}{\eta_{\text{RT}}}")
+            st.latex(r"\text{LCOE}_{\text{total}} = \text{LCOE}_{\text{cap}} + \text{LCOE}_{\text{FOM}} + \text{LCOE}_{\text{rep}} + \text{LCOE}_{\text{VOM}} + \text{LCOE}_{\text{chg}}")
+
         st.subheader("Scope & Screening Boundaries")
         st.info(
             """Stage-1 pre-feasibility screening model for paired abandoned granite quarries in Kerala (not a bankable Detailed Project Report):
@@ -1057,7 +1236,7 @@ def main() -> None:
 2. **Fixed 5% hydraulic head loss**: Mild Steel penstock sizing scales with head and distance (Barlow wall thickness at 3.0 m/s); friction loss is held at 5% per direction.
 3. **Constant gross head**: Reservoir drawdown head variation and off-design efficiency shifts are excluded.
 4. **Zero reservoir excavation cost**: Assumes existing watertight granite pits without seepage or evaporation make-up modeling.
-5. **Conservative O&M + optional replacement**: Fixed 4.0% O&M plus optional machine replacement (`Cell D27`), toggleable in the sidebar.
+5. **Conservative O&M + optional replacement**: Fixed 4.0% O&M plus optional machine replacement, toggleable in the sidebar.
 6. **Pre-tax LCOE framework**: Excludes income tax, depreciation shields, debt–equity structure, inflation, and external grid interconnection."""
         )
 
