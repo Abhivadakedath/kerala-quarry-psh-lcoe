@@ -1,15 +1,16 @@
-"""Interactive Pumped Storage Hydro (PSH) Master Table & LCOE Dashboard.
+"""Interactive Pumped Storage Hydropower — Abandoned Quarry Screening & Levelized Cost Dashboard.
 
-Workflow architecture inspired by IdahoLabResearch/HydroGenerate:
-  Inputs -> Machine Selection -> Hydraulic Sizing -> Economic/LCOE Engine -> Dashboard
-
-Uses a single site Gross Head (m) so every feasible machine reports exact single values
-for Generating Power (kW), Annual Energy Delivered (kWh/yr), and LCOE (INR/kWh).
-Supports both Quarry Volume Mode (default) and Target Power Mode.
+Powered 100% by the verified 261223 Excel Master Table equations (psh_engine) with:
+  - Executive visual styling, Site Quality (Length-to-Head) badge, and Rank #1 Winner Spotlight
+  - One-click Kerala scenario presets for instant expert & audience exploration
+  - Interactive Sensitivity & ₹10/kWh Target Explorer (Charging Price & Pit Distance curves)
+  - Live Vendor Cost Editor, Full 35-Row Audit Table, and Transparent Scope & Sources tab
 """
 
 from __future__ import annotations
 
+import math
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -28,10 +29,92 @@ from psh_engine.exporter import prepare_full_export_df
 
 
 st.set_page_config(
-    page_title="PSH Master Table & LCOE Dashboard (INR)",
+    page_title="Kerala Quarry Pumped Storage Hydropower — Levelized Cost Explorer",
     page_icon="💧",
     layout="wide",
     initial_sidebar_state="expanded",
+)
+
+# ── Custom Clean Executive Styling ────────────────────────────────────────────
+st.markdown(
+    """
+    <style>
+    .block-container { padding-top: 1.4rem; padding-bottom: 2rem; }
+    .hero-card {
+        background: linear-gradient(135deg, #0F4C75 0%, #1B6B93 100%);
+        color: #FFFFFF;
+        padding: 1.25rem 1.5rem;
+        border-radius: 12px;
+        margin-bottom: 1rem;
+        box-shadow: 0 4px 14px rgba(15, 76, 117, 0.14);
+    }
+    .hero-title {
+        font-size: 1.55rem;
+        font-weight: 700;
+        margin: 0 0 0.25rem 0;
+        letter-spacing: -0.01em;
+    }
+    .hero-sub {
+        font-size: 0.94rem;
+        opacity: 0.92;
+        margin: 0;
+    }
+    .badge-row {
+        margin-top: 0.7rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    .pill {
+        display: inline-block;
+        padding: 0.22rem 0.7rem;
+        border-radius: 999px;
+        font-size: 0.80rem;
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.18);
+        color: #FFFFFF;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+    .spotlight-card {
+        background: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        border-left: 5px solid #0F4C75;
+        border-radius: 10px;
+        padding: 1rem 1.25rem;
+        margin: 0.6rem 0 1rem 0;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+    .spotlight-title {
+        font-size: 0.82rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #0F4C75;
+        font-weight: 700;
+        margin-bottom: 0.2rem;
+    }
+    .spotlight-main {
+        font-size: 1.15rem;
+        font-weight: 700;
+        color: #0F172A;
+        margin-bottom: 0.45rem;
+    }
+    .spotlight-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.2rem;
+        font-size: 0.88rem;
+        color: #334155;
+    }
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        padding: 0.75rem 0.9rem;
+        border-radius: 10px;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 
@@ -45,40 +128,36 @@ def _load_uploaded_workbook(file_bytes: bytes):
     return load_master_workbook(file_bytes)
 
 
-def _init_session_defaults(defaults: PSHInputs) -> None:
-    if "initialized" not in st.session_state:
-        st.session_state.initialized = True
-        st.session_state.sizing_mode_label = (
-            "Quarry Volume (m³)" if defaults.sizing_mode == "volume" else "Target Power (kW)"
-        )
-        st.session_state.gross_head_m = float(defaults.head_min_m)
-        st.session_state.quarry_volume_m3 = float(defaults.quarry_volume_m3)
-        st.session_state.pit_distance_m = float(defaults.pit_distance_m)
-        st.session_state.usable_vol_pct = int(round(defaults.usable_volume_fraction * 100))
-        st.session_state.rated_power_kw = float(defaults.rated_power_kw)
-        st.session_state.discharge_hours = float(defaults.discharge_hours)
-        st.session_state.charge_hours = float(defaults.charge_hours)
-        st.session_state.charging_price = float(defaults.charging_price_inr_per_kwh)
-        st.session_state.include_reservoir_cost = defaults.reservoir_cost_inr_per_m3 > 0
-        st.session_state.reservoir_cost = (
-            float(defaults.reservoir_cost_inr_per_m3)
-            if defaults.reservoir_cost_inr_per_m3 > 0
-            else 1500.0
-        )
-
-
-def _apply_preset(defaults: PSHInputs, mode: str) -> None:
+def _apply_scenario(
+    defaults: PSHInputs,
+    *,
+    mode: str = "volume",
+    head_m: float | None = None,
+    volume_m3: float | None = None,
+    distance_m: float | None = None,
+    discharge_h: float | None = None,
+    charge_h: float | None = None,
+    charging_price: float | None = None,
+    cycles: float | None = None,
+    fixed_om: float | None = None,
+    include_rep: bool | None = None,
+) -> None:
     st.session_state.sizing_mode_label = (
-        "Quarry Volume (m³)" if mode == "volume" else "Target Power (kW)"
+        "Quarry Volume (cubic metres)" if mode == "volume" else "Target Power (kilowatt)"
     )
-    st.session_state.gross_head_m = float(defaults.head_min_m)
-    st.session_state.quarry_volume_m3 = float(defaults.quarry_volume_m3)
-    st.session_state.pit_distance_m = float(defaults.pit_distance_m)
+    st.session_state.gross_head_m = float(defaults.head_min_m if head_m is None else head_m)
+    st.session_state.quarry_volume_m3 = float(defaults.quarry_volume_m3 if volume_m3 is None else volume_m3)
+    st.session_state.pit_distance_m = float(defaults.pit_distance_m if distance_m is None else distance_m)
     st.session_state.usable_vol_pct = int(round(defaults.usable_volume_fraction * 100))
     st.session_state.rated_power_kw = float(defaults.rated_power_kw)
-    st.session_state.discharge_hours = float(defaults.discharge_hours)
-    st.session_state.charge_hours = float(defaults.charge_hours)
-    st.session_state.charging_price = float(defaults.charging_price_inr_per_kwh)
+    st.session_state.discharge_hours = float(defaults.discharge_hours if discharge_h is None else discharge_h)
+    st.session_state.charge_hours = float(defaults.charge_hours if charge_h is None else charge_h)
+    st.session_state.charging_price = float(
+        defaults.charging_price_inr_per_kwh if charging_price is None else charging_price
+    )
+    st.session_state.cycles_per_year = float(defaults.cycles_per_year if cycles is None else cycles)
+    st.session_state.fixed_om_fraction = float(defaults.fixed_om_fraction if fixed_om is None else fixed_om)
+    st.session_state.include_replacement = bool(defaults.include_replacement if include_rep is None else include_rep)
     st.session_state.include_reservoir_cost = defaults.reservoir_cost_inr_per_m3 > 0
     st.session_state.reservoir_cost = (
         float(defaults.reservoir_cost_inr_per_m3)
@@ -87,27 +166,53 @@ def _apply_preset(defaults: PSHInputs, mode: str) -> None:
     )
 
 
-def main() -> None:
-    st.title("💧 Pumped Storage Hydro (PSH) — Machine Selection & LCOE Dashboard")
-    st.caption(
-        "Modular HydroGenerate-style workflow powered 100% by your Excel Master Table "
-        "(single site Gross Head with Quarry Volume or Target Power sizing in INR/kWh)."
+def _init_session_defaults(defaults: PSHInputs) -> None:
+    if "initialized" not in st.session_state:
+        st.session_state.initialized = True
+        _apply_scenario(defaults, mode=defaults.sizing_mode)
+
+
+def _site_quality_badge(lh_ratio: float) -> tuple[str, str]:
+    if lh_ratio <= 5.0:
+        return "🟢 Strong Compact Site", f"Length-to-Head = {lh_ratio:.1f} (Low penstock cost per kWh)"
+    if lh_ratio <= 10.0:
+        return "🟡 Moderate Site Geometry", f"Length-to-Head = {lh_ratio:.1f} (Typical quarry pair)"
+    return "🔴 Long Penstock Run", f"Length-to-Head = {lh_ratio:.1f} (Penstock drives higher cost)"
+
+
+def _format_inr_crore_or_lakh(amount_inr: float) -> str:
+    if amount_inr >= 1e7:
+        return f"₹{amount_inr / 1e7:.2f} Crore"
+    return f"₹{amount_inr / 1e5:.2f} Lakh"
+
+
+def _build_executive_table(matched: pd.DataFrame) -> pd.DataFrame:
+    ordered = matched.sort_values(by=["rank", "combination_number"]).reset_index(drop=True)
+    return pd.DataFrame(
+        {
+            "Rank": ordered["rank"].astype(int),
+            "Configuration": ordered["configuration"],
+            "Pump Machine": ordered["pump_type"],
+            "Turbine Machine": ordered["turbine_type"],
+            "Generating Power (kW)": ordered["effective_power_kw"].round(1),
+            "Pump Power (kW)": ordered["pump_motor_power_kw"].round(1),
+            "Round-Trip Eff. (%)": (ordered["round_trip_efficiency"] * 100.0).round(1),
+            "Annual Energy (kWh/yr)": ordered["annual_electricity_delivered_kwh"].round(0),
+            "Penstock Cost (₹ Lakh)": (ordered["penstock_cost_inr"] / 1e5).round(2),
+            "Total CapEx (₹ Lakh)": (ordered["total_capital_cost_inr"] / 1e5).round(2),
+            "Levelized Cost (₹/kWh)": ordered["lcoe_total_inr_per_kwh"].round(2),
+        }
     )
 
-    # ── Sidebar: Master Table Loader ──────────────────────────────────────────
-    with st.sidebar:
-        with st.expander("📂 Master Table Source (.xlsx)", expanded=False):
-            uploaded_file = st.file_uploader(
-                "Upload custom Master Table Excel (optional)",
-                type=["xlsx"],
-                help="Uses the bundled Volume-Based Master Table Excel by default.",
-            )
 
-    if uploaded_file is not None:
+def main() -> None:
+    # ── Sidebar: Quick Scenarios & Core Site Inputs First ─────────────────────
+    # Load default or uploaded workbook (uploader placed neatly at bottom of sidebar)
+    if "uploaded_xlsx_bytes" in st.session_state and st.session_state.uploaded_xlsx_bytes is not None:
         defaults, base_catalog_df, sources_df = _load_uploaded_workbook(
-            uploaded_file.getvalue()
+            st.session_state.uploaded_xlsx_bytes
         )
-        source_label = uploaded_file.name
+        source_label = st.session_state.uploaded_xlsx_name
     else:
         defaults, base_catalog_df, sources_df = _load_bundled_workbook()
         source_label = DEFAULT_EXCEL_PATH.name
@@ -120,49 +225,61 @@ def main() -> None:
     active_catalog_df = st.session_state[catalog_key]
 
     valid_usable = active_catalog_df[
-        active_catalog_df["pump_head_min_m"].combine(
-            active_catalog_df["turbine_head_min_m"], max
-        )
-        <= active_catalog_df["pump_head_max_m"].combine(
-            active_catalog_df["turbine_head_max_m"], min
-        )
+        active_catalog_df["pump_head_min_m"].combine(active_catalog_df["turbine_head_min_m"], max)
+        <= active_catalog_df["pump_head_max_m"].combine(active_catalog_df["turbine_head_max_m"], min)
     ]
-    slider_min = float(
-        valid_usable[["pump_head_min_m", "turbine_head_min_m"]].max(axis=1).min()
-    )
-    slider_max = float(
-        valid_usable[["pump_head_max_m", "turbine_head_max_m"]].min(axis=1).max()
-    )
+    slider_min = float(valid_usable[["pump_head_min_m", "turbine_head_min_m"]].max(axis=1).min())
+    slider_max = float(valid_usable[["pump_head_max_m", "turbine_head_max_m"]].min(axis=1).max())
 
-    # ── Sidebar: Basic Inputs (Always Visible) ────────────────────────────────
     with st.sidebar:
-        st.header("1. Basic Site & Sizing Inputs")
+        st.markdown("### ⚡ Quick-Explore Scenarios")
+        st.caption("Click a preset to see how quarry geometry and solar pricing move Levelized Cost:")
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            if st.button("Default Quarry", use_container_width=True, help="Exact 261223 Excel baseline: 25 m head, 17,810 m³, 250 m distance"):
+                _apply_scenario(defaults, mode="volume")
+                st.rerun()
+        with sc2:
+            if st.button("High-Head 60 m", use_container_width=True, help="Steep compact quarry: 60 m head, 15,000 m³, 180 m distance, 8 hr charge"):
+                _apply_scenario(
+                    defaults,
+                    mode="volume",
+                    head_m=60.0,
+                    volume_m3=15000.0,
+                    distance_m=180.0,
+                    charge_h=8.0,
+                    charging_price=2.0,
+                )
+                st.rerun()
+        if st.button("🎯 Sub-₹10/kWh Solar + PAT Case", use_container_width=True, help="9 hr midday solar charging at ₹1.50/kWh, 350 cycles/yr, 2.5% O&M, single-unit PAT"):
+            _apply_scenario(
+                defaults,
+                mode="volume",
+                head_m=25.0,
+                volume_m3=17810.0,
+                distance_m=250.0,
+                charge_h=9.0,
+                charging_price=1.50,
+                cycles=350.0,
+                fixed_om=0.025,
+                include_rep=False,
+            )
+            st.rerun()
+
+        st.divider()
+        st.markdown("### 1. Site & Operating Inputs")
 
         sizing_mode_label = st.radio(
-            "Sizing Mode",
-            options=["Quarry Volume (m³)", "Target Power (kW)"],
-            horizontal=True,
+            "Sizing Method",
+            options=["Quarry Volume (cubic metres)", "Target Power (kilowatt)"],
+            horizontal=False,
             key="sizing_mode_label",
-            help=(
-                "Quarry Volume Mode: enter actual paired pit volume (m³) so each machine "
-                "calculates its own generating power & annual kWh. "
-                "Target Power Mode: enter desired kW output."
-            ),
+            help="Quarry Volume uses your GIS pit water volume to calculate each machine's real power and energy. Target Power sizes the reservoir for a fixed kilowatt output.",
         )
         sizing_mode = "volume" if sizing_mode_label.startswith("Quarry") else "power"
 
-        col_r1, col_r2 = st.columns(2)
-        with col_r1:
-            if st.button("Reset: Volume", use_container_width=True):
-                _apply_preset(defaults, "volume")
-                st.rerun()
-        with col_r2:
-            if st.button("Reset: 55 kW", use_container_width=True):
-                _apply_preset(defaults, "power")
-                st.rerun()
-
         gross_head_m = st.slider(
-            "Gross Head (m)",
+            "Gross Head (metres)",
             min_value=slider_min,
             max_value=slider_max,
             step=1.0,
@@ -171,40 +288,40 @@ def main() -> None:
         )
 
         pit_distance_m = st.number_input(
-            "Horizontal Pit Distance (m)",
+            "Horizontal Distance Between Pits (metres)",
             min_value=0.0,
             max_value=20000.0,
             step=25.0,
             key="pit_distance_m",
-            help="Horizontal GIS distance between upper and lower quarry pits. Drives penstock slope length & cost.",
+            help="Horizontal GIS distance between upper and lower quarries. Drives penstock slope length and Mild Steel pipe cost.",
         )
-        lh_ratio = ((pit_distance_m ** 2 + gross_head_m ** 2) ** 0.5) / gross_head_m
-        st.caption(f"Slope length: **{(pit_distance_m ** 2 + gross_head_m ** 2) ** 0.5:,.1f} m**  |  L/H ratio: **{lh_ratio:.2f}**")
+        slope_len_m = math.sqrt(pit_distance_m ** 2 + gross_head_m ** 2)
+        lh_ratio = slope_len_m / gross_head_m
+        st.caption(f"Penstock slope length: **{slope_len_m:,.1f} m**  |  Length-to-Head: **{lh_ratio:.2f}**")
 
         if sizing_mode == "volume":
             quarry_volume_m3 = st.number_input(
-                "Quarry Pair Volume (m³)",
+                "Quarry Pair Water Volume (cubic metres)",
                 min_value=10.0,
                 max_value=10_000_000.0,
                 step=500.0,
                 key="quarry_volume_m3",
+                help="Paired pit water storage volume from GIS.",
             )
             usable_vol_pct = st.slider(
-                "Usable Volume (%)",
+                "Usable Volume Share (%)",
                 min_value=50,
                 max_value=100,
                 step=5,
                 key="usable_vol_pct",
-                help="Use 100% if your GIS volume already applied the 80% usable rule, or 80% for raw pit volume.",
+                help="Keep at 100% if your GIS volume already applies the 80% usable rule; set to 80% for raw pit volume.",
             )
             usable_volume_fraction = usable_vol_pct / 100.0
             rated_power_kw = float(st.session_state.rated_power_kw)
-            st.caption(
-                f"Effective usable volume: **{quarry_volume_m3 * usable_volume_fraction:,.0f} m³**"
-            )
+            st.caption(f"Working water volume: **{quarry_volume_m3 * usable_volume_fraction:,.0f} m³**")
         else:
             rated_power_kw = st.number_input(
-                "Rated Generating Power (kW)",
+                "Target Generating Power (kilowatt)",
                 min_value=0.1,
                 max_value=100000.0,
                 step=5.0,
@@ -221,6 +338,7 @@ def main() -> None:
                 max_value=24.0,
                 step=0.5,
                 key="discharge_hours",
+                help="Hours spent generating electricity per cycle.",
             )
         with c_dur2:
             charge_hours = st.number_input(
@@ -229,24 +347,26 @@ def main() -> None:
                 max_value=24.0,
                 step=0.5,
                 key="charge_hours",
+                help="Hours spent pumping water back up. Longer charging shrinks pump motor size.",
             )
 
         charging_price = st.number_input(
-            "Charging Electricity Price (INR/kWh)",
+            "Charging Electricity Price (₹/kWh)",
             min_value=0.0,
             max_value=50.0,
             step=0.25,
             key="charging_price",
+            help="Midday solar PPA / Indian Energy Exchange price paid to pump water up.",
         )
 
         include_res = st.checkbox(
-            "Include Reservoir Construction Cost",
+            "Include New Reservoir Excavation Cost",
             key="include_reservoir_cost",
-            help="Unchecked = ₹0/m³ (brownfield abandoned quarry pits).",
+            help="Leave unchecked (₹0/m³) when reusing existing abandoned granite quarries.",
         )
         if include_res:
             reservoir_cost = st.number_input(
-                "Reservoir Cost (INR/m³)",
+                "Reservoir Cost (₹ per cubic metre)",
                 min_value=0.0,
                 max_value=50000.0,
                 step=100.0,
@@ -257,73 +377,61 @@ def main() -> None:
 
         # ── Sidebar: Advanced Filters ─────────────────────────────────────────
         st.divider()
-        with st.expander("2. Advanced Filters", expanded=False):
+        with st.expander("2. Machine Screening Filters", expanded=False):
             match_mode = st.radio(
-                "Machine Matching Criteria",
+                "Feasibility Rule",
                 options=[
-                    "Head + Power range (Excel strict)",
-                    "Head only (ignore power limits)",
+                    "Strict: Head + Turbine + Pump power limits",
+                    "Exploratory: Head range only",
                 ],
                 index=0,
             )
-            require_power_match = match_mode.startswith("Head + Power")
+            require_power_match = match_mode.startswith("Strict")
 
             all_configs = sorted(active_catalog_df["configuration"].unique().tolist())
             sel_configs = st.multiselect(
-                "Configuration",
+                "Machine Configuration",
                 options=all_configs,
                 default=all_configs,
             )
-
-            all_pumps = sorted(active_catalog_df["pump_type"].unique().tolist())
             sel_pumps = st.multiselect(
-                "Pump (or pumping machine)",
-                options=all_pumps,
+                "Filter by Pump Type (blank = all)",
+                options=sorted(active_catalog_df["pump_type"].unique().tolist()),
                 default=[],
-                placeholder="All pump types",
             )
-
-            all_turbines = sorted(active_catalog_df["turbine_type"].unique().tolist())
             sel_turbines = st.multiselect(
-                "Turbine (or generating machine)",
-                options=all_turbines,
+                "Filter by Turbine Type (blank = all)",
+                options=sorted(active_catalog_df["turbine_type"].unique().tolist()),
                 default=[],
-                placeholder="All turbine types",
             )
-
-            use_max_lcoe = st.checkbox("Filter by Maximum LCOE (INR/kWh)", value=False)
-            max_lcoe = (
-                st.number_input(
-                    "Max LCOE (INR/kWh)",
-                    min_value=1.0,
-                    max_value=500.0,
-                    value=30.0,
-                    step=1.0,
-                )
-                if use_max_lcoe
-                else None
+            max_lcoe_cap = st.number_input(
+                "Maximum Levelized Cost Filter (₹/kWh, 0 = off)",
+                min_value=0.0,
+                max_value=500.0,
+                value=0.0,
+                step=1.0,
             )
-
+            max_lcoe = None if max_lcoe_cap <= 0 else float(max_lcoe_cap)
             min_rte_pct = st.slider(
                 "Minimum Round-Trip Efficiency (%)",
                 min_value=0,
-                max_value=90,
+                max_value=80,
                 value=0,
-                step=5,
+                step=2,
             )
-            min_rte = (min_rte_pct / 100.0) if min_rte_pct > 0 else None
+            min_rte = None if min_rte_pct <= 0 else min_rte_pct / 100.0
 
-        # ── Sidebar: Advanced Engineering & Financial Settings ────────────────
-        with st.expander("3. Advanced Engineering & Financial Settings", expanded=False):
+        # ── Sidebar: Advanced Economic & Technical Assumptions ────────────────
+        with st.expander("3. Economic & Technical Assumptions", expanded=False):
             cycles_per_year = st.number_input(
-                "Cycles per year (D9)",
+                "Cycles per year (Cell D10)",
                 min_value=1.0,
-                max_value=1000.0,
-                value=float(defaults.cycles_per_year),
+                max_value=730.0,
                 step=10.0,
+                key="cycles_per_year",
             )
             availability = st.number_input(
-                "Plant availability (D10)",
+                "Plant availability fraction (Cell D11)",
                 min_value=0.05,
                 max_value=1.0,
                 value=float(defaults.availability),
@@ -331,7 +439,7 @@ def main() -> None:
                 format="%.2f",
             )
             discount_rate = st.number_input(
-                "Discount rate (D12)",
+                "Discount rate / Cost of Capital (Cell D13)",
                 min_value=0.0,
                 max_value=0.50,
                 value=float(defaults.discount_rate),
@@ -339,19 +447,19 @@ def main() -> None:
                 format="%.4f",
             )
             project_life = st.number_input(
-                "Project life, years (D13)",
+                "Project analysis life, years (Cell D14)",
                 min_value=1.0,
                 max_value=100.0,
                 value=float(defaults.project_life_years),
                 step=1.0,
             )
             num_reservoirs = st.selectbox(
-                "Number of reservoirs to build (D14)",
+                "New reservoirs to construct (Cell D15)",
                 options=[0, 1, 2],
                 index=[0, 1, 2].index(int(defaults.num_reservoirs)),
             )
             motor_eff = st.number_input(
-                "Motor efficiency (D15)",
+                "Pump motor efficiency (Cell D16)",
                 min_value=0.10,
                 max_value=1.0,
                 value=float(defaults.motor_efficiency),
@@ -359,7 +467,7 @@ def main() -> None:
                 format="%.2f",
             )
             gen_eff = st.number_input(
-                "Generator efficiency (D16)",
+                "Generator efficiency (Cell D17)",
                 min_value=0.10,
                 max_value=1.0,
                 value=float(defaults.generator_efficiency),
@@ -367,7 +475,7 @@ def main() -> None:
                 format="%.2f",
             )
             elec_eff = st.number_input(
-                "Electrical efficiency, each direction (D17)",
+                "Electrical efficiency, each way (Cell D18)",
                 min_value=0.10,
                 max_value=1.0,
                 value=float(defaults.electrical_efficiency),
@@ -375,7 +483,7 @@ def main() -> None:
                 format="%.2f",
             )
             head_loss = st.number_input(
-                "Hydraulic head loss, each direction (D18)",
+                "Hydraulic head loss, each way (Cell D19)",
                 min_value=0.0,
                 max_value=0.50,
                 value=float(defaults.hydraulic_head_loss),
@@ -383,25 +491,25 @@ def main() -> None:
                 format="%.2f",
             )
             bop_factor = st.number_input(
-                "Non-penstock BoP factor (D20)",
+                "Balance of Plant factor excluding penstock (Cell D20)",
                 min_value=0.0,
                 max_value=5.0,
                 value=float(defaults.bop_factor),
                 step=0.05,
                 format="%.2f",
-                help="Excludes penstock (0.45x default) so there is zero double-counting with distance-based penstock cost.",
+                help="0.45x covers intake, valves, powerhouse, transformer, and access without double-counting the penstock.",
             )
             penstock_steel_rate = st.number_input(
-                "Installed penstock steel rate, INR/kg (D21)",
+                "Installed Mild Steel penstock rate, ₹/kg (Cell D21)",
                 min_value=0.0,
                 max_value=2000.0,
                 value=float(defaults.penstock_steel_rate_inr_per_kg),
                 step=10.0,
                 format="%.0f",
-                help="MS steel pipe + welding, epoxy coating, anchor blocks & quarry installation (₹180/kg default). Set 0 to exclude penstock.",
+                help="Pipe material + welding, epoxy coating, anchor blocks, and installation (₹180/kg Indian benchmark). Set 0 to exclude.",
             )
             indirect_frac = st.number_input(
-                "Indirect costs fraction (D21)",
+                "Indirect costs fraction (Cell D23)",
                 min_value=0.0,
                 max_value=1.0,
                 value=float(defaults.indirect_cost_fraction),
@@ -409,7 +517,7 @@ def main() -> None:
                 format="%.2f",
             )
             contingency_frac = st.number_input(
-                "Contingency fraction (D22)",
+                "Contingency allowance fraction (Cell D24)",
                 min_value=0.0,
                 max_value=1.0,
                 value=float(defaults.contingency_fraction),
@@ -417,27 +525,27 @@ def main() -> None:
                 format="%.2f",
             )
             fixed_om_frac = st.number_input(
-                "Fixed O&M fraction of CapEx/yr (D23)",
+                "Annual fixed operation & maintenance (Cell D25)",
                 min_value=0.0,
                 max_value=0.50,
-                value=float(defaults.fixed_om_fraction),
                 step=0.005,
                 format="%.3f",
+                key="fixed_om_fraction",
             )
             var_om = st.number_input(
-                "Variable O&M, INR/kWh (D24)",
+                "Variable operation & maintenance, ₹/kWh (Cell D26)",
                 min_value=0.0,
-                max_value=20.0,
+                max_value=10.0,
                 value=float(defaults.variable_om_inr_per_kwh),
                 step=0.01,
                 format="%.3f",
             )
             include_replacement = st.checkbox(
-                "Include machine replacement (D25)",
-                value=bool(defaults.include_replacement),
+                "Include machine replacement cost (Cell D27)",
+                key="include_replacement",
             )
             gravity = st.number_input(
-                "Gravity, m/s² (D26)",
+                "Gravitational acceleration, m/s² (Cell D28)",
                 min_value=9.0,
                 max_value=10.5,
                 value=float(defaults.gravity),
@@ -445,7 +553,18 @@ def main() -> None:
                 format="%.2f",
             )
 
-    # ── Execute Unified Pipeline (Single Gross Head) ──────────────────────────
+        with st.expander("4. Custom Excel Upload (Optional)", expanded=False):
+            uploaded_file = st.file_uploader(
+                "Upload custom Master Table (.xlsx)",
+                type=["xlsx"],
+                help="Defaults to the bundled 261223 Expert Review Master Table.",
+            )
+            if uploaded_file is not None:
+                st.session_state.uploaded_xlsx_bytes = uploaded_file.getvalue()
+                st.session_state.uploaded_xlsx_name = uploaded_file.name
+                st.rerun()
+
+    # ── Execute Unified Pipeline ──────────────────────────────────────────────
     inputs = PSHInputs(
         sizing_mode=sizing_mode,
         quarry_volume_m3=float(quarry_volume_m3),
@@ -493,46 +612,38 @@ def main() -> None:
         filters=filters,
         sources_df=sources_df,
     )
-
-    # ── One-Click Download Bar ────────────────────────────────────────────────
-    dl_col1, dl_col2, dl_col3 = st.columns([1.4, 1.4, 3.2])
-    excel_bytes = export_results_excel_bytes(results)
-    csv_bytes = export_full_csv_bytes(results)
-    if sizing_mode == "volume":
-        file_tag = f"H{int(gross_head_m)}m_V{int(inputs.usable_quarry_volume_m3)}m3"
-        mode_banner = f"**Mode:** Quarry Volume ({inputs.usable_quarry_volume_m3:,.0f} m³ usable)"
-    else:
-        file_tag = f"H{int(gross_head_m)}m_P{int(rated_power_kw)}kW"
-        mode_banner = f"**Mode:** Target Power ({rated_power_kw:.1f} kW)"
-
-    with dl_col1:
-        st.download_button(
-            label="📥 Download Complete Results (.xlsx)",
-            data=excel_bytes,
-            file_name=f"PSH_LCOE_Results_{file_tag}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-            use_container_width=True,
-        )
-    with dl_col2:
-        st.download_button(
-            label="📄 Download Full Calculations (.csv)",
-            data=csv_bytes,
-            file_name=f"PSH_LCOE_Full_{file_tag}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
-    with dl_col3:
-        st.info(
-            f"{mode_banner}  |  **Head:** {gross_head_m:.0f} m  |  "
-            f"**Distance:** {pit_distance_m:,.0f} m (L/H = {lh_ratio:.1f})  |  "
-            f"**CRF:** {results.crf:.4f}"
-        )
-
-    # ── Top KPI Cards ─────────────────────────────────────────────────────────
     matched = results.matched_table
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Matching Systems", f"{len(matched)} / {len(results.full_table)}")
+    badge_title, badge_detail = _site_quality_badge(lh_ratio)
+
+    # ── Executive Hero Header ─────────────────────────────────────────────────
+    mode_pill = (
+        f"Volume: {inputs.usable_quarry_volume_m3:,.0f} m³"
+        if sizing_mode == "volume"
+        else f"Target Power: {rated_power_kw:,.1f} kW"
+    )
+    st.markdown(
+        f"""
+        <div class="hero-card">
+            <div class="hero-title">💧 Pumped Storage Hydropower — Quarry Screening & Levelized Cost Explorer</div>
+            <p class="hero-sub">
+                Stage-1 techno-economic screening for reusing paired abandoned granite quarry pits in Kerala
+                (35 pump-turbine combinations, Mild Steel penstock sizing, and Indian market benchmarks).
+            </p>
+            <div class="badge-row">
+                <span class="pill">{badge_title} · {badge_detail}</span>
+                <span class="pill">Gross Head: {gross_head_m:.0f} m</span>
+                <span class="pill">{mode_pill}</span>
+                <span class="pill">Charging Price: ₹{charging_price:.2f}/kWh</span>
+                <span class="pill">Capital Recovery Factor: {results.crf:.4f}</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # ── Top 5 KPI Cards ───────────────────────────────────────────────────────
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Feasible Systems", f"{len(matched)} / {len(results.full_table)}")
     if not matched.empty:
         best = matched.iloc[0]
         best_name = (
@@ -540,87 +651,96 @@ def main() -> None:
             if best["pump_type"] == best["turbine_type"]
             else f"{best['pump_type']} + {best['turbine_type']}"
         )
-        k2.metric("Rank #1 LCOE", f"₹{best['lcoe_total_inr_per_kwh']:.2f}/kWh", delta=best_name, delta_color="off")
-        if sizing_mode == "volume":
-            k3.metric("Rank #1 Generating Power", f"{best['effective_power_kw']:.1f} kW")
-            k4.metric("Rank #1 Annual Energy", f"{best['annual_electricity_delivered_kwh']:,.0f} kWh/yr")
-        else:
-            k3.metric(
-                "Highest Round-Trip Eff.",
-                f"{matched['round_trip_efficiency'].max() * 100:.1f}%",
-            )
-            k4.metric(
-                "Annual Energy Delivered",
-                f"{best['annual_electricity_delivered_kwh']:,.0f} kWh/yr",
-            )
+        k2.metric("Lowest Levelized Cost", f"₹{best['lcoe_total_inr_per_kwh']:.2f}/kWh")
+        k3.metric("Generating Power", f"{best['effective_power_kw']:.1f} kW")
+        k4.metric("Annual Energy Delivered", f"{best['annual_electricity_delivered_kwh']:,.0f} kWh/yr")
+        k5.metric("Penstock Installed Cost", _format_inr_crore_or_lakh(float(best["penstock_cost_inr"])))
+
+        chg_share_pct = (
+            float(best["lcoe_charging_inr_per_kwh"]) / float(best["lcoe_total_inr_per_kwh"]) * 100.0
+        )
+        st.markdown(
+            f"""
+            <div class="spotlight-card">
+                <div class="spotlight-title">🏆 Rank #1 Recommended System for This Site</div>
+                <div class="spotlight-main">{best_name} ({best['configuration']})</div>
+                <div class="spotlight-grid">
+                    <span><b>Pump Motor Needed:</b> {best['pump_motor_power_kw']:.1f} kW</span>
+                    <span><b>Round-Trip Efficiency:</b> {best['round_trip_efficiency']*100:.1f}%</span>
+                    <span><b>Penstock Pipe:</b> {best['penstock_diameter_m']*1000:.0f} mm dia × {best['penstock_slope_length_m']:.0f} m</span>
+                    <span><b>Total Capital Cost:</b> {_format_inr_crore_or_lakh(float(best['total_capital_cost_inr']))}</span>
+                    <span><b>Charging Share of LCOE:</b> {chg_share_pct:.0f}% (₹{best['lcoe_charging_inr_per_kwh']:.2f}/kWh)</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     else:
-        k2.metric("Rank #1 LCOE", "No matches")
-        k3.metric("Rank #1 Generating Power" if sizing_mode == "volume" else "Highest Round-Trip Eff.", "—")
-        k4.metric("Rank #1 Annual Energy" if sizing_mode == "volume" else "Annual Energy Delivered", "—")
+        k2.metric("Lowest Levelized Cost", "No match")
+        k3.metric("Generating Power", "—")
+        k4.metric("Annual Energy Delivered", "—")
+        k5.metric("Penstock Installed Cost", "—")
 
     # ── Main Content Tabs ─────────────────────────────────────────────────────
-    tab_dash, tab_edit, tab_full, tab_sources = st.tabs(
+    tab_dash, tab_sens, tab_edit, tab_full, tab_sources = st.tabs(
         [
-            "📊 Dashboard & Charts",
-            "✏️ Edit Equipment Costs (Live)",
+            "📊 Overview & Ranking",
+            "🎯 Sensitivity & ₹10/kWh Explorer",
+            "✏️ Live Vendor Cost Editor",
             "📋 Full Calculations (All 35 Rows)",
-            "📚 Sources & Workflow",
+            "📚 Methodology, Limitations & Sources",
         ]
     )
 
+    # ── TAB 1: Executive Overview & Charts ────────────────────────────────────
     with tab_dash:
         if matched.empty:
             st.warning(
-                "No pump/turbine combinations match your current head, sizing inputs, "
-                "and advanced filters. Tip: If required pump motor power exceeds machine limits, "
-                "try increasing **Charge (hrs/cycle)** in the sidebar, adjusting Gross Head, "
-                "or switching to 'Head only' under Advanced Filters."
+                "No pump and turbine combinations fit all criteria at your current site inputs. "
+                "Try **increasing Charge duration (hrs/cycle)** in the sidebar (to shrink required pump motor power), "
+                "adjusting **Gross Head**, or switching to **Exploratory: Head range only** under Machine Screening Filters."
             )
         else:
             st.subheader(
-                f"Feasible Pump + Turbine / PAT Combinations at {gross_head_m:.0f} m Head ({len(matched)} matches)"
+                f"Feasible Pump & Turbine Systems at {gross_head_m:.0f} m Head and {pit_distance_m:,.0f} m Distance ({len(matched)} matches)"
             )
+            exec_df = _build_executive_table(matched)
             st.dataframe(
-                results.dashboard_table,
+                exec_df,
                 use_container_width=True,
                 hide_index=True,
                 column_config={
-                    "Pump efficiency": st.column_config.NumberColumn(format="%.2f"),
-                    "Turbine efficiency": st.column_config.NumberColumn(format="%.2f"),
-                    "Generating power (kW)": st.column_config.NumberColumn(format="%.1f"),
-                    "Annual energy delivered (kWh/yr)": st.column_config.NumberColumn(format="%,.0f"),
-                    "Pump equipment cost (INR per kW of motor power)": st.column_config.NumberColumn(
-                        format="₹%,.2f"
-                    ),
-                    "Turbine equipment cost (INR per kW of generator power)": st.column_config.NumberColumn(
-                        format="₹%,.2f"
-                    ),
-                    "LEVELIZED COST OF ENERGY (INR per kWh delivered)": st.column_config.NumberColumn(
-                        format="₹%.2f"
-                    ),
+                    "Generating Power (kW)": st.column_config.NumberColumn(format="%.1f"),
+                    "Pump Power (kW)": st.column_config.NumberColumn(format="%.1f"),
+                    "Round-Trip Eff. (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Annual Energy (kWh/yr)": st.column_config.NumberColumn(format="%,.0f"),
+                    "Penstock Cost (₹ Lakh)": st.column_config.NumberColumn(format="₹%.2f L"),
+                    "Total CapEx (₹ Lakh)": st.column_config.NumberColumn(format="₹%.2f L"),
+                    "Levelized Cost (₹/kWh)": st.column_config.NumberColumn(format="₹%.2f"),
                 },
             )
 
             ch1, ch2 = st.columns(2)
+            plot_df = matched.copy()
+            plot_df["System"] = plot_df.apply(
+                lambda r: f"#{int(r['rank'])} "
+                + (
+                    r["pump_type"]
+                    if r["pump_type"] == r["turbine_type"]
+                    else f"{r['pump_type']} + {r['turbine_type']}"
+                ),
+                axis=1,
+            )
+
             with ch1:
-                st.subheader("LCOE Cost Breakdown (INR/kWh)")
-                plot_df = matched.copy()
-                plot_df["System"] = plot_df.apply(
-                    lambda r: f"R{int(r['rank'])} | #{int(r['combination_number'])} "
-                    + (
-                        r["pump_type"]
-                        if r["pump_type"] == r["turbine_type"]
-                        else f"{r['pump_type']} + {r['turbine_type']}"
-                    ),
-                    axis=1,
-                )
+                st.subheader("Levelized Cost Breakdown (₹/kWh)")
                 fig_bar = go.Figure()
                 components = [
-                    ("lcoe_capital_inr_per_kwh", "Capital", "#1F4E78"),
-                    ("lcoe_fixed_om_inr_per_kwh", "Fixed O&M", "#2E75B6"),
-                    ("lcoe_replacement_inr_per_kwh", "Replacement", "#9DC3E6"),
-                    ("lcoe_variable_om_inr_per_kwh", "Variable O&M", "#F4B183"),
-                    ("lcoe_charging_inr_per_kwh", "Charging Electricity", "#C55A11"),
+                    ("lcoe_capital_inr_per_kwh", "Capital Recovery", "#0F4C75"),
+                    ("lcoe_fixed_om_inr_per_kwh", "Fixed O&M", "#3282B8"),
+                    ("lcoe_replacement_inr_per_kwh", "Replacement", "#93C5FD"),
+                    ("lcoe_variable_om_inr_per_kwh", "Variable O&M", "#FDBA74"),
+                    ("lcoe_charging_inr_per_kwh", "Charging Electricity", "#D97706"),
                 ]
                 for col_name, label, color in components:
                     fig_bar.add_trace(
@@ -632,76 +752,152 @@ def main() -> None:
                             marker_color=color,
                         )
                     )
+                fig_bar.add_vline(
+                    x=10.0,
+                    line_dash="dash",
+                    line_color="#DC2626",
+                    annotation_text="₹10/kWh target",
+                    annotation_position="top right",
+                )
                 fig_bar.update_layout(
                     barmode="stack",
-                    xaxis_title="LCOE (INR / kWh delivered)",
+                    xaxis_title="Levelized Cost of Energy (₹ / kWh delivered)",
                     yaxis=dict(autorange="reversed"),
-                    height=max(360, len(plot_df) * 34 + 120),
-                    margin=dict(l=10, r=10, t=20, b=40),
+                    height=max(360, len(plot_df) * 34 + 130),
+                    margin=dict(l=10, r=10, t=30, b=40),
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
                 )
                 st.plotly_chart(fig_bar, use_container_width=True)
 
             with ch2:
-                if sizing_mode == "volume":
-                    st.subheader("Annual Energy Delivered vs. LCOE")
-                    scatter_df = plot_df.copy()
-                    fig_trade = px.scatter(
-                        scatter_df,
-                        x="lcoe_total_inr_per_kwh",
-                        y="annual_electricity_delivered_kwh",
-                        color="configuration",
-                        size="effective_power_kw",
-                        hover_name="System",
-                        hover_data={
-                            "effective_power_kw": ":.1f",
-                            "pump_motor_power_kw": ":.1f",
-                            "lcoe_total_inr_per_kwh": ":.2f",
-                            "annual_electricity_delivered_kwh": ":,.0f",
-                        },
-                        labels={
-                            "lcoe_total_inr_per_kwh": "LCOE (INR / kWh) — lower is better",
-                            "annual_electricity_delivered_kwh": "Annual Energy (kWh/yr) — higher is better",
-                            "configuration": "Configuration",
-                        },
-                    )
-                    fig_trade.update_layout(
-                        height=max(360, len(plot_df) * 34 + 120),
-                        margin=dict(l=10, r=10, t=20, b=40),
-                        legend=dict(orientation="h", yanchor="top", y=-0.22, x=0),
-                    )
-                    st.plotly_chart(fig_trade, use_container_width=True)
-                else:
-                    st.subheader("Total CapEx (INR Lakhs) vs. LCOE")
-                    cap_df = plot_df.copy()
-                    cap_df["capex_lakhs"] = cap_df["total_capital_cost_inr"] / 1e5
-                    fig_cap = px.scatter(
-                        cap_df,
-                        x="lcoe_total_inr_per_kwh",
-                        y="capex_lakhs",
-                        color="configuration",
-                        hover_name="System",
-                        labels={
-                            "lcoe_total_inr_per_kwh": "LCOE (INR / kWh)",
-                            "capex_lakhs": "Total CapEx (INR Lakhs)",
-                            "configuration": "Configuration",
-                        },
-                    )
-                    fig_cap.update_layout(
-                        height=max(360, len(plot_df) * 34 + 120),
-                        margin=dict(l=10, r=10, t=20, b=40),
-                        legend=dict(orientation="h", yanchor="top", y=-0.22, x=0),
-                    )
-                    st.plotly_chart(fig_cap, use_container_width=True)
+                st.subheader("Annual Energy vs. Levelized Cost Trade-Off")
+                fig_trade = px.scatter(
+                    plot_df,
+                    x="lcoe_total_inr_per_kwh",
+                    y="annual_electricity_delivered_kwh",
+                    color="configuration",
+                    size="effective_power_kw",
+                    hover_name="System",
+                    hover_data={
+                        "effective_power_kw": ":.1f",
+                        "pump_motor_power_kw": ":.1f",
+                        "lcoe_total_inr_per_kwh": ":.2f",
+                        "annual_electricity_delivered_kwh": ":,.0f",
+                    },
+                    labels={
+                        "lcoe_total_inr_per_kwh": "Levelized Cost (₹/kWh) — lower is better",
+                        "annual_electricity_delivered_kwh": "Annual Energy (kWh/yr) — higher is better",
+                        "configuration": "Configuration",
+                    },
+                )
+                fig_trade.add_vline(x=10.0, line_dash="dash", line_color="#DC2626")
+                fig_trade.update_layout(
+                    height=max(360, len(plot_df) * 34 + 130),
+                    margin=dict(l=10, r=10, t=30, b=40),
+                    legend=dict(orientation="h", yanchor="top", y=-0.22, x=0),
+                )
+                st.plotly_chart(fig_trade, use_container_width=True)
 
-    with tab_edit:
-        st.subheader("Live Master Table Equipment Cost & Efficiency Editor")
+    # ── TAB 2: Interactive Sensitivity & ₹10/kWh Explorer ─────────────────────
+    with tab_sens:
+        st.subheader("What Drives Levelized Cost on This Quarry Site?")
         st.caption(
-            "Edit pump/turbine unit costs (INR/kW) or efficiencies below to test real vendor quotes. "
-            "For single-unit PAT / Reversible rows (1 machine), editing either Pump or Turbine cost "
-            "automatically keeps both columns synced."
+            "These live curves hold your current site fixed and sweep one driver at a time for your "
+            "selected machine, showing exactly what it takes to cross the ₹10/kWh threshold."
         )
-        if st.button("Reset Table to Original Excel Values"):
+        ref_pool = matched if not matched.empty else results.full_table
+        ref_options = {
+            f"Combo #{int(r['combination_number'])}: "
+            + (
+                r["pump_type"]
+                if r["pump_type"] == r["turbine_type"]
+                else f"{r['pump_type']} + {r['turbine_type']}"
+            ): int(r["combination_number"])
+            for _, r in ref_pool.iterrows()
+        }
+        chosen_label = st.selectbox("Select machine combination to analyze", list(ref_options.keys()))
+        chosen_combo = ref_options[chosen_label]
+
+        s_col1, s_col2 = st.columns(2)
+
+        # Sensitivity 1: Charging Electricity Price (₹0.50 to ₹5.00/kWh)
+        with s_col1:
+            prices = np.linspace(0.5, 5.0, 19)
+            lcoe_by_price = []
+            for p in prices:
+                p_inp = PSHInputs(**{**inputs.__dict__, "charging_price_inr_per_kwh": float(p)})
+                p_res = run_psh_analysis(active_catalog_df, p_inp, FilterConfig(require_power_match=False))
+                row = p_res.full_table[p_res.full_table["combination_number"] == chosen_combo].iloc[0]
+                lcoe_by_price.append(float(row["lcoe_total_inr_per_kwh"]))
+
+            fig_p = go.Figure()
+            fig_p.add_trace(
+                go.Scatter(
+                    x=prices,
+                    y=lcoe_by_price,
+                    mode="lines+markers",
+                    name="Levelized Cost",
+                    line=dict(color="#0F4C75", width=3),
+                )
+            )
+            fig_p.add_hline(y=10.0, line_dash="dash", line_color="#DC2626", annotation_text="₹10/kWh target")
+            fig_p.add_vline(x=charging_price, line_dash="dot", line_color="#059669", annotation_text=f"Current ₹{charging_price:.2f}")
+            fig_p.update_layout(
+                title="Sensitivity to Charging Electricity Price",
+                xaxis_title="Charging Electricity Price (₹/kWh)",
+                yaxis_title="Levelized Cost of Energy (₹/kWh)",
+                height=380,
+                margin=dict(l=10, r=10, t=45, b=40),
+            )
+            st.plotly_chart(fig_p, use_container_width=True)
+            st.caption(
+                f"Because of round-trip losses, cutting charging price from ₹3.00 to ₹1.50/kWh "
+                f"saves **₹{(lcoe_by_price[10] - lcoe_by_price[4]):.2f}/kWh** on this machine."
+            )
+
+        # Sensitivity 2: Horizontal Pit Distance (50 m to 1,500 m)
+        with s_col2:
+            dists = np.linspace(50.0, 1500.0, 16)
+            lcoe_by_dist = []
+            for d in dists:
+                d_inp = PSHInputs(**{**inputs.__dict__, "pit_distance_m": float(d)})
+                d_res = run_psh_analysis(active_catalog_df, d_inp, FilterConfig(require_power_match=False))
+                row = d_res.full_table[d_res.full_table["combination_number"] == chosen_combo].iloc[0]
+                lcoe_by_dist.append(float(row["lcoe_total_inr_per_kwh"]))
+
+            fig_d = go.Figure()
+            fig_d.add_trace(
+                go.Scatter(
+                    x=dists,
+                    y=lcoe_by_dist,
+                    mode="lines+markers",
+                    name="Levelized Cost",
+                    line=dict(color="#D97706", width=3),
+                )
+            )
+            fig_d.add_hline(y=10.0, line_dash="dash", line_color="#DC2626", annotation_text="₹10/kWh target")
+            fig_d.add_vline(x=pit_distance_m, line_dash="dot", line_color="#059669", annotation_text=f"Current {pit_distance_m:.0f} m")
+            fig_d.update_layout(
+                title="Sensitivity to Horizontal Pit Distance (Penstock Run)",
+                xaxis_title="Horizontal Distance Between Quarry Pits (metres)",
+                yaxis_title="Levelized Cost of Energy (₹/kWh)",
+                height=380,
+                margin=dict(l=10, r=10, t=45, b=40),
+            )
+            st.plotly_chart(fig_d, use_container_width=True)
+            st.caption(
+                f"Moving from 150 m to 1,000 m pit separation adds "
+                f"**₹{(lcoe_by_dist[10] - lcoe_by_dist[1]):.2f}/kWh** in penstock capital and O&M."
+            )
+
+    # ── TAB 3: Live Vendor Cost Editor ────────────────────────────────────────
+    with tab_edit:
+        st.subheader("Live Equipment Cost & Efficiency Editor (Test Indian Supplier Quotes)")
+        st.caption(
+            "Edit any pump/turbine cost (₹/kW) or efficiency below — charts and rankings update immediately. "
+            "Single-unit Pump As Turbine / Reversible rows stay synced automatically."
+        )
+        if st.button("Reset Equipment Catalog to Master Table Defaults"):
             st.session_state[catalog_key] = base_catalog_df.copy()
             st.rerun()
 
@@ -739,67 +935,82 @@ def main() -> None:
             old_q = float(active_catalog_df.at[idx, "turbine_cost_inr_per_kw"])
             new_p = float(updated.at[idx, "pump_cost_inr_per_kw"])
             new_q = float(updated.at[idx, "turbine_cost_inr_per_kw"])
-            if abs(new_p - old_p) > 1e-9 and abs(new_q - old_q) <= 1e-9:
+            if abs(new_p - old_p) > 1e-6 and abs(new_q - old_q) <= 1e-6:
                 updated.at[idx, "turbine_cost_inr_per_kw"] = new_p
-            elif abs(new_q - old_q) > 1e-9 and abs(new_p - old_p) <= 1e-9:
+            elif abs(new_q - old_q) > 1e-6 and abs(new_p - old_p) <= 1e-6:
                 updated.at[idx, "pump_cost_inr_per_kw"] = new_q
 
-        if not updated.equals(active_catalog_df):
+        if not updated[editable_cols].equals(active_catalog_df[editable_cols]):
             st.session_state[catalog_key] = updated
             st.rerun()
 
+    # ── TAB 4: Full 35-Row Audit Table + Downloads ────────────────────────────
     with tab_full:
-        st.subheader("Complete Calculations — All 35 Combinations")
-        st.caption(
-            "Includes every hydraulic sizing variable, calculated generating power (kW), "
-            "pump motor power (kW), annual energy delivered (kWh/yr), CapEx, annual charges, "
-            "and 5-part LCOE breakdown."
+        st.subheader("Complete 35-Combination Audit Table (All 50 Ordered Columns)")
+        excel_bytes = export_results_excel_bytes(results)
+        csv_bytes = export_full_csv_bytes(results)
+        file_tag = (
+            f"H{int(gross_head_m)}m_V{int(inputs.usable_quarry_volume_m3)}m3_D{int(pit_distance_m)}m"
+            if sizing_mode == "volume"
+            else f"H{int(gross_head_m)}m_P{int(rated_power_kw)}kW_D{int(pit_distance_m)}m"
         )
+        d1, d2, _ = st.columns([1.5, 1.5, 3.0])
+        with d1:
+            st.download_button(
+                label="📥 Download Complete Results (.xlsx)",
+                data=excel_bytes,
+                file_name=f"PSH_LCOE_Results_{file_tag}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+                use_container_width=True,
+            )
+        with d2:
+            st.download_button(
+                label="📄 Download Full Audit Table (.csv)",
+                data=csv_bytes,
+                file_name=f"PSH_LCOE_Full_{file_tag}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+
         st.dataframe(
             prepare_full_export_df(results),
             use_container_width=True,
             hide_index=True,
         )
 
+    # ── TAB 5: Methodology, Limitations & Sources ─────────────────────────────
     with tab_sources:
-        st.subheader("Data Sources & Benchmarks (from Excel 'Sources' Sheet)")
+        st.subheader("How Everything Connects (Plain-Language Overview)")
+        st.markdown(
+            """
+            - **Head ↑ → Levelized Cost ↓**: Higher vertical drop yields more power and annual energy from the same quarry water and penstock.
+            - **Pit Distance ↑ → Levelized Cost ↑**: Longer horizontal distance increases Mild Steel penstock cost with zero extra energy (lower **Length-to-Head ratio** is better).
+            - **Charging Price & Round-Trip Efficiency**: At 35–44% micro-scale round-trip efficiency, every ₹1/kWh in charging electricity adds roughly ₹2.3–₹2.9/kWh to final Levelized Cost.
+            - **Charging Duration ↑ → Smaller Pump**: Pumping slower over 8–9 hours shrinks pump motor power and allows lower-cost single-unit **Pump As Turbine (PAT)** systems to qualify.
+            """
+        )
+
+        st.subheader("Model Scope & Screening Limitations (For Expert Review)")
+        st.info(
+            """This calculator is a **Stage-1 Pre-Feasibility & Geographic Information System Screening Tool** for ranking paired abandoned granite quarry pits in Kerala — not a bankable Detailed Project Report financial model. Key transparent boundaries:
+
+1. **Flat per-kilowatt machine pricing**: Uses screening-level ₹/kW benchmarks without power-law economies of scale.
+2. **Fixed 5% hydraulic head loss**: Penstock cost scales dynamically with distance and pressure (Barlow steel sizing at 3.0 m/s), while friction loss is held at 5% per direction.
+3. **Constant gross head**: Drawdown head variation and off-design efficiency shifts are excluded.
+4. **Zero reservoir excavation cost**: Assumes watertight existing granite quarry pits without evaporation or seepage make-up modeling.
+5. **Conservative O&M + replacement option**: Fixed 4.0% O&M plus optional full-machine replacement (`Cell D27`) is slightly conservative (~4–5%) and can be toggled in the sidebar.
+6. **Simplified Levelized Cost framework**: Excludes income tax, depreciation shields, debt–equity financing structure, inflation, and external grid line extensions."""
+        )
+
+        st.subheader("Verified Data Sources & Indian Market Benchmarks")
         if not sources_df.empty:
             st.dataframe(
                 sources_df,
                 use_container_width=True,
                 hide_index=True,
-                column_config={"Link": st.column_config.LinkColumn("Link")},
+                column_config={"Link": st.column_config.LinkColumn("Reference Link")},
             )
-        else:
-            st.info("No Sources sheet found in the uploaded workbook.")
-
-        st.subheader("Model Scope & Screening Limitations (For Expert Review)")
-        st.info(
-            "This interactive tool is a **Stage-1 Pre-Feasibility & Geographic Information System Screening Calculator** "
-            "for reusing paired abandoned granite quarry pits in Kerala. Key modeling boundaries:\n"
-            "- **Equipment pricing**: Flat Indian Rupees per kilowatt screening rates (no power-law economies of scale yet).\n"
-            "- **Hydraulic head loss**: Fixed 5% per direction (penstock cost scales with distance via Barlow steel sizing, while friction loss is constant).\n"
-            "- **Operating head**: Constant gross head per cycle (drawdown variation and off-design efficiency shifts are excluded).\n"
-            "- **Water balance**: Assumes watertight granite quarry pits with zero reservoir excavation cost (evaporation/seepage make-up excluded).\n"
-            "- **Financial scope**: Simplified Levelized Cost of Energy (excludes income taxes, depreciation shields, debt-equity structure, and inflation)."
-        )
-
-        st.subheader("HydroGenerate-Inspired Pipeline Architecture")
-        st.markdown(
-            """
-            1. **Data Loader (`psh_engine/data_loader.py`)**: Reads your Excel Master Table inputs (`D5:D26`),
-               all 35 machine combinations (`A56:S90`), and the `Sources` sheet directly.
-            2. **Machine Selection (`psh_engine/selection.py`)**: Computes usable head `[MAX(F, H), MIN(G, I)]`,
-               checks your site's Gross Head, and verifies turbine & pump power limits.
-            3. **Hydraulic & Penstock Sizing (`psh_engine/hydraulics.py`)**: Supports both **Quarry Volume Mode**
-               (`Q = V_usable / (t_d × 3600)` → `P_gen = g × Q × H_gen × η_t × η_g × η_e`) and
-               **Target Power Mode** (`P_gen = D6` → `Q` and `V`), plus distance-driven MS steel penstock sizing
-               (`L = √(distance² + H²)`, diameter at `3.0 m/s`, Barlow hoop wall thickness, `Col AV–AX`).
-            4. **Economic & LCOE Engine (`psh_engine/economics.py`)**: Computes CRF (`D29`), single-machine PAT vs.
-               two-machine equipment cost (`AG`), non-penstock BoP (`0.45×`) + penstock (`AX`) + reservoir (`AH`)
-               total CapEx (`AI`), multi-replacement discounting (`AL`), 5-part LCOE (`AN–AS`), and ranking (`AT`).
-            """
-        )
 
 
 if __name__ == "__main__":
