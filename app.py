@@ -1219,31 +1219,68 @@ def main() -> None:
         st.subheader("Governing Equations (Stage by Stage)")
         with st.expander("Stage 1 — Capital Recovery Factor (CRF)", expanded=True):
             st.latex(r"\text{CRF} = \frac{r\,(1+r)^n}{(1+r)^n - 1}")
-            st.caption("Where $r$ = discount rate (cost of capital) and $n$ = project analysis life in years. If $r = 0$, $\text{CRF} = 1/n$.")
+            st.caption(
+                r"**Where:** $r$ = discount rate (cost of capital), $n$ = project analysis life (years). "
+                r"If $r = 0$, $\text{CRF} = 1/n$."
+            )
 
         with st.expander("Stage 2A — Hydraulics, Power & Annual Electricity Delivered", expanded=False):
             st.latex(r"H_{\text{net}} = H_{\text{gross}}(1 - h_L) \qquad H_{\text{pump}} = H_{\text{gross}}(1 + h_L)")
             st.latex(r"Q = \frac{V_{\text{usable}}}{t_d \times 3600} \qquad \eta_{\text{RT}} = \eta_p \cdot \eta_t \cdot \eta_m \cdot \eta_g \cdot \eta_e^2 \cdot \frac{1 - h_L}{1 + h_L}")
             st.latex(r"P_{\text{gen}} = g \cdot Q \cdot H_{\text{net}} \cdot \eta_t \cdot \eta_g \cdot \eta_e \qquad P_{\text{pump}} = \frac{P_{\text{gen}} \cdot t_d}{\eta_{\text{RT}} \cdot t_c}")
             st.latex(r"E_{\text{annual}} = P_{\text{gen}} \cdot t_d \cdot N_{\text{cycles}} \cdot A")
+            st.caption(
+                r"**Where:** $H_{\text{gross}}$ = gross head (m), $h_L$ = hydraulic head loss fraction per direction, "
+                r"$H_{\text{net}}$ = generating net head (m), $H_{\text{pump}}$ = pumping total head (m), "
+                r"$V_{\text{usable}}$ = usable quarry pair volume (m³), $t_d$ = discharge duration (hr), $t_c$ = charge duration (hr), "
+                r"$Q$ = generating water flow rate (m³/s), $\eta_p$ = pump hydraulic efficiency, $\eta_t$ = turbine hydraulic efficiency, "
+                r"$\eta_m$ = pump motor efficiency, $\eta_g$ = generator efficiency, $\eta_e$ = electrical efficiency per direction, "
+                r"$\eta_{\text{RT}}$ = round-trip efficiency, $g$ = gravitational acceleration (9.81 m/s²), "
+                r"$P_{\text{gen}}$ = calculated generating power (kW), $P_{\text{pump}}$ = pump motor power needed (kW), "
+                r"$N_{\text{cycles}}$ = full charge–discharge cycles per year, $A$ = plant availability factor, "
+                r"$E_{\text{annual}}$ = electricity delivered per year (kWh/yr)."
+            )
 
         with st.expander("Stage 2B — Mild Steel Penstock Sizing & Total Capital Expenditure", expanded=False):
             st.latex(r"L_s = \sqrt{D_h^2 + H_{\text{gross}}^2} \qquad \frac{D}{H} = \frac{L_s}{H_{\text{gross}}} \qquad d = \sqrt{\frac{4 \cdot V_{\text{usable}} / (\min(t_d, t_c) \cdot 3600)}{\pi \cdot 3.0}}")
             st.latex(r"t_w = \max\!\left(0.004,\; \frac{1000 \cdot g \cdot (1.25 \cdot H_{\text{pump}}) \cdot d}{2 \cdot 140 \times 10^6} + 0.002\right)")
-            st.latex(r"C_{\text{pen}} = \pi \cdot d \cdot t_w \cdot L_s \cdot 7850 \cdot R_{\text{steel}}")
+            st.latex(r"C_{\text{pen}} = \pi \cdot d \cdot t_w \cdot L_s \cdot 7850 \cdot R_{\text{steel}} \qquad C_{\text{res}} = N_{\text{res}} \cdot V_{\text{usable}} \cdot R_{\text{res}}")
             st.latex(r"C_{\text{mach}} = \begin{cases} \max(P_{\text{gen}}, P_{\text{pump}}) \cdot c_t & (\text{1 reversible / PAT unit}) \\ P_{\text{gen}} \cdot c_t + P_{\text{pump}} \cdot c_p & (\text{2 separate units}) \end{cases}")
             st.latex(r"\text{CapEx} = \bigl(C_{\text{mach}}(1 + f_{\text{BoP}}) + C_{\text{pen}} + C_{\text{res}}\bigr)(1 + f_{\text{ind}})(1 + f_{\text{cont}})")
+            st.caption(
+                r"**Where:** $D_h$ = horizontal distance between quarry pits (m), $L_s$ = penstock slope length (m), "
+                r"$D/H$ = distance-to-head ratio, $d$ = penstock internal diameter at 3.0 m/s design velocity (m), "
+                r"$t_w$ = Barlow steel wall thickness with 1.25 surge factor, 140 MPa allowable stress, 2 mm corrosion allowance, and 4 mm minimum floor (m), "
+                r"$7850$ = Mild Steel density (kg/m³), $R_{\text{steel}}$ = installed Mild Steel penstock rate (₹/kg), "
+                r"$C_{\text{pen}}$ = penstock installed cost (₹), $N_{\text{res}}$ = number of new reservoirs, $R_{\text{res}}$ = reservoir cost rate (₹/m³), "
+                r"$C_{\text{res}}$ = reservoir construction cost (₹), $c_p, c_t$ = pump and turbine unit costs (₹/kW), "
+                r"$C_{\text{mach}}$ = machine equipment cost (₹), $f_{\text{BoP}}$ = non-penstock Balance of Plant factor, "
+                r"$f_{\text{ind}}$ = indirect cost fraction, $f_{\text{cont}}$ = contingency allowance fraction, "
+                r"$\text{CapEx}$ = total capital expenditure (₹)."
+            )
 
         with st.expander("Stage 2C — Technical Selection Gate", expanded=False):
             st.latex(r"\max(H_{p,\min}, H_{t,\min}) \le H_{\text{gross}} \le \min(H_{p,\max}, H_{t,\max})")
             st.latex(r"P_{t,\min} \le P_{\text{gen}} \le P_{t,\max} \qquad P_{p,\min} \le P_{\text{pump}} \le P_{p,\max}")
-            st.caption("A combination receives a Rank only when Head Match, Turbine Power Match, and Pump Power Match are all satisfied.")
+            st.caption(
+                r"**Where:** $H_{p,\min}, H_{p,\max}$ = pump head operating limits (m), $H_{t,\min}, H_{t,\max}$ = turbine head operating limits (m), "
+                r"$P_{t,\min}, P_{t,\max}$ = turbine generating power limits (kW), $P_{p,\min}, P_{p,\max}$ = pump motor power limits (kW). "
+                r"A combination receives a Rank only when all three checks are satisfied."
+            )
 
         with st.expander("Stages 3 & 4 — Annualized Costs, LCOE Breakdown & Rank", expanded=True):
             st.latex(r"\text{LCOE}_{\text{cap}} = \frac{\text{CapEx} \cdot \text{CRF}}{E_{\text{annual}}} \qquad \text{LCOE}_{\text{FOM}} = \frac{\text{CapEx} \cdot f_{\text{FOM}}}{E_{\text{annual}}}")
-            st.latex(r"\text{LCOE}_{\text{rep}} = \frac{C_{\text{mach}} \cdot \sum_{k=1}^{3} \mathbb{1}(k \cdot L_m < n)(1+r)^{-k L_m} \cdot \text{CRF}}{E_{\text{annual}}}")
+            st.latex(r"\text{LCOE}_{\text{rep}} = \frac{C_{\text{mach}} \cdot \sum_{k=1}^{3} \mathbf{1}_{(k \cdot L_m < n)}(1+r)^{-k L_m} \cdot \text{CRF}}{E_{\text{annual}}}")
             st.latex(r"\text{LCOE}_{\text{VOM}} = c_{\text{VOM}} \qquad \text{LCOE}_{\text{chg}} = \frac{(E_{\text{annual}} / \eta_{\text{RT}}) \cdot p_{\text{chg}}}{E_{\text{annual}}} = \frac{p_{\text{chg}}}{\eta_{\text{RT}}}")
             st.latex(r"\text{LCOE}_{\text{total}} = \text{LCOE}_{\text{cap}} + \text{LCOE}_{\text{FOM}} + \text{LCOE}_{\text{rep}} + \text{LCOE}_{\text{VOM}} + \text{LCOE}_{\text{chg}}")
+            st.caption(
+                r"**Where:** $\text{LCOE}_{\text{cap}}$ = capital recovery cost (₹/kWh), $f_{\text{FOM}}$ = annual fixed O&M fraction of CapEx, "
+                r"$\text{LCOE}_{\text{FOM}}$ = fixed O&M cost (₹/kWh), $L_m$ = machine design life (years), "
+                r"$\mathbf{1}_{(k \cdot L_m < n)}$ = 1 when replacement cycle $k$ occurs before project life $n$ (and replacement toggle is ON), else 0, "
+                r"$\text{LCOE}_{\text{rep}}$ = annualized machine replacement cost (₹/kWh), $c_{\text{VOM}}$ = variable O&M cost (₹/kWh), "
+                r"$p_{\text{chg}}$ = charging electricity price (₹/kWh), $\text{LCOE}_{\text{chg}}$ = charging electricity cost per kWh delivered (₹/kWh), "
+                r"$\text{LCOE}_{\text{total}}$ = total Levelized Cost of Energy (₹/kWh delivered)."
+            )
 
         st.subheader("Scope & Screening Boundaries")
         st.info(
