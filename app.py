@@ -224,16 +224,32 @@ def _init_session_defaults(defaults: PSHInputs) -> None:
 
 def _site_quality_badge(lh_ratio: float) -> tuple[str, str]:
     if lh_ratio <= 5.0:
-        return "Favorable Topography", f"Penstock L/H = {lh_ratio:.1f}"
+        return "Favorable Topography", f"Distance-to-Head (D/H) = {lh_ratio:.2f}"
     if lh_ratio <= 10.0:
-        return "Acceptable Topography", f"Penstock L/H = {lh_ratio:.1f}"
-    return "High Penstock Ratio", f"Penstock L/H = {lh_ratio:.1f}"
+        return "Acceptable Topography", f"Distance-to-Head (D/H) = {lh_ratio:.2f}"
+    return "High Penstock Ratio", f"Distance-to-Head (D/H) = {lh_ratio:.2f}"
 
 
 def _format_inr_crore_or_lakh(amount_inr: float) -> str:
     if amount_inr >= 1e7:
         return f"₹{amount_inr / 1e7:.2f} Crore"
     return f"₹{amount_inr / 1e5:.2f} Lakh"
+
+
+def _format_inr_int(amount_inr: float) -> str:
+    n = int(round(amount_inr))
+    s = str(abs(n))
+    if len(s) > 3:
+        last3 = s[-3:]
+        rest = s[:-3]
+        parts = []
+        while len(rest) > 2:
+            parts.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            parts.append(rest)
+        s = ",".join(reversed(parts)) + "," + last3
+    return f"-₹{s}" if n < 0 else f"₹{s}"
 
 
 def _build_executive_table(matched: pd.DataFrame) -> pd.DataFrame:
@@ -380,7 +396,7 @@ const INFO = {
   catalog: ["Machine Catalog (35 Pump–Turbine Combinations)", "Stage 1 — Inputs", "Number of machines (1 reversible/PAT or 2 separate), Pump & turbine head ranges (m), Turbine & pump power ranges (kW), Hydraulic efficiencies, Unit equipment costs (₹/kW), and Machine design life (yr)."],
   finance: ["Cost, Efficiency & Financial Assumptions", "Stage 1 — Inputs", "Charging electricity price (₹/kWh), Discount rate, Project analysis life (yr), Number of new reservoirs, Motor/generator/electrical efficiencies, Hydraulic head loss, Non-penstock Balance of Plant factor, Mild Steel penstock rate (₹/kg), Reservoir rate (₹/m³), Indirect costs, Contingency, Fixed & variable O&M, and Replacement toggle."],
   hydraulics: ["Hydraulics, Power & Annual Electricity Delivered", "Stage 2 — Sizing & CapEx", "Generating net head (m), Pumping total head (m), Water flow while generating (m³/s), Round-trip efficiency (RTE), Calculated generating power (kW), Pump motor power needed (kW), and Electricity delivered per year (kWh/yr)."],
-  penstock: ["Mild Steel Penstock Sizing & Total Capital Expenditure", "Stage 2 — Sizing & CapEx", "Penstock slope length (m), Length-to-Head ratio, Internal diameter at 3.0 m/s flow velocity (m), Barlow wall thickness with 2 mm corrosion allowance, Penstock installed cost (₹), Machine equipment cost (₹), Reservoir construction cost (₹), and Total capital expenditure (₹)."],
+  penstock: ["Mild Steel Penstock Sizing & Total Capital Expenditure", "Stage 2 — Sizing & CapEx", "Penstock slope length (m), Distance-to-Head (D/H) ratio, Internal diameter at 3.0 m/s flow velocity (m), Barlow wall thickness with 2 mm corrosion allowance, Penstock installed cost (₹), Machine equipment cost (₹), Reservoir construction cost (₹), and Total capital expenditure (₹)."],
   gate: ["Technical Selection Gate", "Stage 2 — Sizing & CapEx", "Checks head overlap, turbine generating power range, and pump motor power range. Only combinations passing all three checks receive a Rank."],
   cap_om: ["Capital Recovery & Fixed O&M Components", "Stage 3 — Cost per kWh", "Annualized capital charge (CapEx × CRF) and annual fixed operation & maintenance (CapEx × Fixed O&M rate), each divided by annual electricity delivered (kWh/yr)."],
   rep_vom: ["Machine Replacement & Variable O&M Components", "Stage 3 — Cost per kWh", "Present value of periodic machine replacements whenever machine life is shorter than project life (up to 3 cycles, if enabled), plus direct Variable O&M (₹/kWh)."],
@@ -461,7 +477,7 @@ def main() -> None:
         )
         slope_len_m = math.sqrt(pit_distance_m ** 2 + gross_head_m ** 2)
         lh_ratio = slope_len_m / gross_head_m
-        st.caption(f"Penstock slope length: **{slope_len_m:,.1f} m**  |  Length-to-Head: **{lh_ratio:.2f}**")
+        st.caption(f"Penstock slope length: **{slope_len_m:,.1f} m**  |  Distance-to-Head (D/H): **{lh_ratio:.2f}**")
 
         if sizing_mode == "volume":
             quarry_volume_m3 = st.number_input(
@@ -816,9 +832,9 @@ def main() -> None:
                     </p>
                 </div>
                 <div class="insight-card">
-                    <div class="insight-head">2. Lower Penstock Length-to-Head (L/H) Ratio</div>
+                    <div class="insight-head">2. Lower Distance-to-Head (D/H) Ratio</div>
                     <p class="insight-body">
-                        Shorter horizontal pit separation relative to gross head (<b>L/H ≤ 10</b>) cuts Mild Steel penstock weight and installed cost with zero energy loss.
+                        Shorter horizontal pit separation relative to gross head (<b>D/H ≤ 10</b>) cuts Mild Steel penstock weight and installed cost with zero energy loss.
                     </p>
                 </div>
                 <div class="insight-card">
@@ -849,14 +865,15 @@ def main() -> None:
         kpi_lcoe = f"₹{best['lcoe_total_inr_per_kwh']:.2f} / kWh"
         kpi_power = f"{best['effective_power_kw']:.1f} kW"
         kpi_energy = f"{best['annual_electricity_delivered_kwh']:,.0f} kWh/yr"
-        kpi_penstock = _format_inr_crore_or_lakh(float(best["penstock_cost_inr"]))
+        capex_per_kw = float(best["total_capital_cost_inr"]) / max(float(best["effective_power_kw"]), 1e-9)
+        kpi_capex_kw = f"{_format_inr_int(capex_per_kw)} / kW"
     else:
         best = None
         best_name = ""
         kpi_lcoe = "No match"
         kpi_power = "—"
         kpi_energy = "—"
-        kpi_penstock = "—"
+        kpi_capex_kw = "—"
 
     st.markdown(
         f"""
@@ -878,8 +895,8 @@ def main() -> None:
                 <div class="kpi-value">{kpi_energy}</div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Penstock Installed Cost</div>
-                <div class="kpi-value">{kpi_penstock}</div>
+                <div class="kpi-label">Capital Cost per kW</div>
+                <div class="kpi-value">{kpi_capex_kw}</div>
             </div>
         </div>
         """,
@@ -898,7 +915,7 @@ def main() -> None:
                 <div class="spotlight-grid">
                     <span><b>Pump Motor Power Needed:</b> {best['pump_motor_power_kw']:.1f} kW</span>
                     <span><b>Round-Trip Efficiency:</b> {best['round_trip_efficiency']*100:.1f}%</span>
-                    <span><b>Penstock Sizing:</b> {best['penstock_diameter_m']*1000:.0f} mm dia × {best['penstock_slope_length_m']:.0f} m</span>
+                    <span><b>Penstock:</b> {best['penstock_diameter_m']*1000:.0f} mm dia × {best['penstock_slope_length_m']:.0f} m ({_format_inr_crore_or_lakh(float(best['penstock_cost_inr']))})</span>
                     <span><b>Total Capital Expenditure:</b> {_format_inr_crore_or_lakh(float(best['total_capital_cost_inr']))}</span>
                     <span><b>Charging Share of LCOE:</b> {chg_share_pct:.0f}% (₹{best['lcoe_charging_inr_per_kwh']:.2f}/kWh)</span>
                 </div>
@@ -1211,7 +1228,7 @@ def main() -> None:
             st.latex(r"E_{\text{annual}} = P_{\text{gen}} \cdot t_d \cdot N_{\text{cycles}} \cdot A")
 
         with st.expander("Stage 2B — Mild Steel Penstock Sizing & Total Capital Expenditure", expanded=False):
-            st.latex(r"L_s = \sqrt{D_h^2 + H_{\text{gross}}^2} \qquad \frac{L}{H} = \frac{L_s}{H_{\text{gross}}} \qquad d = \sqrt{\frac{4 \cdot V_{\text{usable}} / (\min(t_d, t_c) \cdot 3600)}{\pi \cdot 3.0}}")
+            st.latex(r"L_s = \sqrt{D_h^2 + H_{\text{gross}}^2} \qquad \frac{D}{H} = \frac{L_s}{H_{\text{gross}}} \qquad d = \sqrt{\frac{4 \cdot V_{\text{usable}} / (\min(t_d, t_c) \cdot 3600)}{\pi \cdot 3.0}}")
             st.latex(r"t_w = \max\!\left(0.004,\; \frac{1000 \cdot g \cdot (1.25 \cdot H_{\text{pump}}) \cdot d}{2 \cdot 140 \times 10^6} + 0.002\right)")
             st.latex(r"C_{\text{pen}} = \pi \cdot d \cdot t_w \cdot L_s \cdot 7850 \cdot R_{\text{steel}}")
             st.latex(r"C_{\text{mach}} = \begin{cases} \max(P_{\text{gen}}, P_{\text{pump}}) \cdot c_t & (\text{1 reversible / PAT unit}) \\ P_{\text{gen}} \cdot c_t + P_{\text{pump}} \cdot c_p & (\text{2 separate units}) \end{cases}")
