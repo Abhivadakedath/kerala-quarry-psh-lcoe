@@ -15,7 +15,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit.components.v1 as components
+import streamlit.components.v1 as st_components
 
 from psh_engine import (
     DEFAULT_EXCEL_PATH,
@@ -961,14 +961,14 @@ def main() -> None:
             with ch1:
                 st.subheader("LCOE Breakdown (₹/kWh)")
                 fig_bar = go.Figure()
-                components = [
+                lcoe_components = [
                     ("lcoe_capital_inr_per_kwh", "Capital Recovery", "#0F4C75"),
                     ("lcoe_fixed_om_inr_per_kwh", "Fixed O&M", "#3282B8"),
                     ("lcoe_replacement_inr_per_kwh", "Machine Replacement", "#93C5FD"),
                     ("lcoe_variable_om_inr_per_kwh", "Variable O&M", "#FDBA74"),
                     ("lcoe_charging_inr_per_kwh", "Charging Electricity", "#D97706"),
                 ]
-                for col_name, label, color in components:
+                for col_name, label, color in lcoe_components:
                     fig_bar.add_trace(
                         go.Bar(
                             y=plot_df["System"],
@@ -1197,7 +1197,7 @@ def main() -> None:
     # ── TAB 5: Methodology & Sources ──────────────────────────────────────────
     with tab_sources:
         st.subheader("LCOE Calculation Flow (Interactive Overview)")
-        components.html(LCOE_TREE_HTML, height=495, scrolling=False)
+        st_components.html(LCOE_TREE_HTML, height=495, scrolling=False)
 
         st.subheader("Governing Equations (Stage by Stage)")
         with st.expander("Stage 1 — Capital Recovery Factor (CRF)", expanded=True):
