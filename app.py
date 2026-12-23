@@ -112,6 +112,32 @@ st.markdown(
         border-radius: 10px;
         box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
     }
+    .insight-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 0.8rem;
+        margin: 0.3rem 0 0.2rem 0;
+    }
+    .insight-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-top: 3px solid #1B6CA8;
+        border-radius: 9px;
+        padding: 0.85rem 0.95rem;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+    .insight-head {
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: #0F4C75;
+        margin-bottom: 0.3rem;
+    }
+    .insight-body {
+        font-size: 0.82rem;
+        line-height: 1.42;
+        color: #334155;
+        margin: 0;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -232,42 +258,10 @@ def main() -> None:
     slider_max = float(valid_usable[["pump_head_max_m", "turbine_head_max_m"]].min(axis=1).max())
 
     with st.sidebar:
-        st.markdown("### ⚡ Quick-Explore Scenarios")
-        st.caption("Click a preset to see how quarry geometry and solar pricing move Levelized Cost:")
-        sc1, sc2 = st.columns(2)
-        with sc1:
-            if st.button("Default Quarry", use_container_width=True, help="Exact 261223 Excel baseline: 25 m head, 17,810 m³, 250 m distance"):
-                _apply_scenario(defaults, mode="volume")
-                st.rerun()
-        with sc2:
-            if st.button("High-Head 60 m", use_container_width=True, help="Steep compact quarry: 60 m head, 15,000 m³, 180 m distance, 8 hr charge"):
-                _apply_scenario(
-                    defaults,
-                    mode="volume",
-                    head_m=60.0,
-                    volume_m3=15000.0,
-                    distance_m=180.0,
-                    charge_h=8.0,
-                    charging_price=2.0,
-                )
-                st.rerun()
-        if st.button("🎯 Sub-₹10/kWh Solar + PAT Case", use_container_width=True, help="9 hr midday solar charging at ₹1.50/kWh, 350 cycles/yr, 2.5% O&M, single-unit PAT"):
-            _apply_scenario(
-                defaults,
-                mode="volume",
-                head_m=25.0,
-                volume_m3=17810.0,
-                distance_m=250.0,
-                charge_h=9.0,
-                charging_price=1.50,
-                cycles=350.0,
-                fixed_om=0.025,
-                include_rep=False,
-            )
-            st.rerun()
-
-        st.divider()
         st.markdown("### 1. Site & Operating Inputs")
+        if st.button("↺ Reset to Baseline Inputs", use_container_width=True, help="Restore default 261223 Master Table inputs (25 m head, 17,810 m³, 250 m distance)"):
+            _apply_scenario(defaults, mode="volume")
+            st.rerun()
 
         sizing_mode_label = st.radio(
             "Sizing Method",
@@ -640,6 +634,44 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
+
+    # ── Key Insights: How to Keep LCOE Low ────────────────────────────────────
+    with st.expander("💡 Key Insights: How to Control & Keep Levelized Cost (LCOE) Low", expanded=True):
+        st.markdown(
+            """
+            <div class="insight-grid">
+                <div class="insight-card">
+                    <div class="insight-head">1. Higher Head &amp; Volume (Within Machine Limits)</div>
+                    <p class="insight-body">
+                        Greater vertical drop and larger usable quarry volume deliver more power (kW) and annual energy (kWh/yr),
+                        spreading fixed civil and pipe costs across more output — <b>provided head and capacity stay within each machine's rated envelope</b>.
+                    </p>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-head">2. Compact Pit Separation (Low L/H Ratio)</div>
+                    <p class="insight-body">
+                        Pairing quarries with tight horizontal spacing relative to vertical head (<b>Length-to-Head &lt; 10</b>)
+                        minimizes Mild Steel penstock weight and capital cost — extra pipe distance adds cost without adding energy.
+                    </p>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-head">3. Low-Cost Charging Power (Midday Solar)</div>
+                    <p class="insight-body">
+                        At ~35–44% micro-scale round-trip efficiency, every <b>₹1/kWh cut</b> in charging electricity trims final LCOE
+                        by roughly <b>₹2.3–₹2.9/kWh</b> — making off-peak or surplus solar tariff the strongest operational lever.
+                    </p>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-head">4. Longer Charging Window &amp; High Cycling</div>
+                    <p class="insight-body">
+                        Pumping slower over <b>8–9 hours</b> reduces pump motor size so lower-cost single-unit <b>Pump As Turbine (PAT)</b>
+                        systems qualify, while running <b>300–350 cycles/yr</b> amortizes upfront capital over higher annual output.
+                    </p>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     # ── Top 5 KPI Cards ───────────────────────────────────────────────────────
     k1, k2, k3, k4, k5 = st.columns(5)
